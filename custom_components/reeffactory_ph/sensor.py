@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN, SIGNAL_DATA_UPDATED
+from .const import DOMAIN
 from .coordinator import ReeffactoryCoordinator
 
 
@@ -51,19 +51,32 @@ class ReeffactoryPhSensor(SensorEntity):
         return self._coordinator.available
 
     async def async_added_to_hass(self) -> None:
-        """Subscribe to data updates."""
+        """Subscribe to data and connection state updates."""
         self.async_on_remove(
             async_dispatcher_connect(
-                self.hass, SIGNAL_DATA_UPDATED, self._handle_update
+                self.hass, self._coordinator.signal_data_updated, self._handle_update
             )
         )
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                self._coordinator.signal_connection_state,
+                self._handle_connection_state,
+            )
+        )
+        self._handle_update()
+
+    @callback
+    def _handle_connection_state(self, _connected: bool) -> None:
+        """Refresh availability when connection state changes."""
+        self.async_write_ha_state()
 
     @callback
     def _handle_update(self) -> None:
         """Update state from coordinator data."""
-        if self._coordinator.data:
+        if self._coordinator.data is not None:
             self._attr_native_value = self._coordinator.data.current_ph
-            self.async_write_ha_state()
+        self.async_write_ha_state()
 
 
 class ReeffactoryPhAdjustmentSensor(SensorEntity):
@@ -86,16 +99,29 @@ class ReeffactoryPhAdjustmentSensor(SensorEntity):
         return self._coordinator.available
 
     async def async_added_to_hass(self) -> None:
-        """Subscribe to data updates."""
+        """Subscribe to data and connection state updates."""
         self.async_on_remove(
             async_dispatcher_connect(
-                self.hass, SIGNAL_DATA_UPDATED, self._handle_update
+                self.hass, self._coordinator.signal_data_updated, self._handle_update
             )
         )
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                self._coordinator.signal_connection_state,
+                self._handle_connection_state,
+            )
+        )
+        self._handle_update()
+
+    @callback
+    def _handle_connection_state(self, _connected: bool) -> None:
+        """Refresh availability when connection state changes."""
+        self.async_write_ha_state()
 
     @callback
     def _handle_update(self) -> None:
         """Update state from coordinator data."""
-        if self._coordinator.data and self._coordinator.data.adjustment is not None:
+        if self._coordinator.data is not None:
             self._attr_native_value = self._coordinator.data.adjustment
-            self.async_write_ha_state()
+        self.async_write_ha_state()

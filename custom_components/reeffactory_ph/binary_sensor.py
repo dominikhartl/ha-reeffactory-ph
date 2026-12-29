@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN, SIGNAL_DATA_UPDATED
+from .const import DOMAIN
 from .coordinator import ReeffactoryCoordinator
 
 
@@ -50,19 +50,31 @@ class ReeffactoryPhAlarmLow(BinarySensorEntity):
     async def async_added_to_hass(self) -> None:
         self.async_on_remove(
             async_dispatcher_connect(
-                self.hass, SIGNAL_DATA_UPDATED, self._handle_update
+                self.hass, self._coordinator.signal_data_updated, self._handle_update
             )
         )
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                self._coordinator.signal_connection_state,
+                self._handle_connection_state,
+            )
+        )
+        self._handle_update()
+
+    @callback
+    def _handle_connection_state(self, _connected: bool) -> None:
+        self.async_write_ha_state()
 
     @callback
     def _handle_update(self) -> None:
         data = self._coordinator.data
-        if data:
+        if data is not None:
             self._attr_is_on = data.current_ph <= data.alarm_low
             self._attr_extra_state_attributes = {
                 "alarm_threshold": data.alarm_low,
             }
-            self.async_write_ha_state()
+        self.async_write_ha_state()
 
 
 class ReeffactoryPhAlarmHigh(BinarySensorEntity):
@@ -85,16 +97,28 @@ class ReeffactoryPhAlarmHigh(BinarySensorEntity):
     async def async_added_to_hass(self) -> None:
         self.async_on_remove(
             async_dispatcher_connect(
-                self.hass, SIGNAL_DATA_UPDATED, self._handle_update
+                self.hass, self._coordinator.signal_data_updated, self._handle_update
             )
         )
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                self._coordinator.signal_connection_state,
+                self._handle_connection_state,
+            )
+        )
+        self._handle_update()
+
+    @callback
+    def _handle_connection_state(self, _connected: bool) -> None:
+        self.async_write_ha_state()
 
     @callback
     def _handle_update(self) -> None:
         data = self._coordinator.data
-        if data:
+        if data is not None:
             self._attr_is_on = data.current_ph >= data.alarm_high
             self._attr_extra_state_attributes = {
                 "alarm_threshold": data.alarm_high,
             }
-            self.async_write_ha_state()
+        self.async_write_ha_state()
