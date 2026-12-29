@@ -16,6 +16,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass=hass,
         host=entry.data[CONF_HOST],
         name=entry.data.get(CONF_NAME, "Reef Factory pH Meter"),
+        serial_number=entry.data.get("serial_number"),
+        firmware_version=entry.data.get("firmware_version", "0.0.0"),
+        entry=entry,
     )
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
