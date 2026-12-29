@@ -115,22 +115,6 @@ class ReeffactoryCalibrationButton(ButtonEntity):
         """Refresh availability when connection or lock state changes."""
         self.async_write_ha_state()
 
-    async def async_added_to_hass(self) -> None:
-        """Subscribe to connection state updates."""
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass,
-                self._coordinator.signal_connection_state,
-                self._handle_connection_state,
-            )
-        )
-        self.async_write_ha_state()
-
-    @callback
-    def _handle_connection_state(self, _connected: bool) -> None:
-        """Refresh availability when connection state changes."""
-        self.async_write_ha_state()
-
     async def async_press(self) -> None:
         """Handle the button press."""
         await self._action()
