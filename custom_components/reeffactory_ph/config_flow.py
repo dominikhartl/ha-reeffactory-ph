@@ -10,8 +10,20 @@ import voluptuous as vol
 
 from homeassistant import config_entries
 from homeassistant.const import CONF_HOST, CONF_NAME
+from homeassistant.core import callback
 
-from .const import DOMAIN, WS_PATH, WS_SUBPROTOCOL
+from .const import (
+    CONF_PH_FILTER_MODE,
+    CONF_PH_LIVE_DURING_CALIBRATION,
+    CONF_PH_UPDATE_INTERVAL,
+    DEFAULT_PH_FILTER_MODE,
+    DEFAULT_PH_LIVE_DURING_CALIBRATION,
+    DEFAULT_PH_UPDATE_INTERVAL,
+    DOMAIN,
+    PH_FILTER_MODES,
+    WS_PATH,
+    WS_SUBPROTOCOL,
+)
 from .protocol import build_message, parse_config_response, parse_message
 
 _LOGGER = logging.getLogger(__name__)
@@ -23,6 +35,14 @@ class ReeffactoryPhConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Reef Factory pH Meter."""
 
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(
+        config_entry: config_entries.ConfigEntry,
+    ) -> ReeffactoryPhOptionsFlow:
+        """Return the options flow handler."""
+        return ReeffactoryPhOptionsFlow()
 
     async def async_step_user(
         self, user_input: dict | None = None
@@ -82,3 +102,38 @@ class ReeffactoryPhConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             ):
                                 return parse_config_response(parsed.payload)
         raise ConnectionError("No config response from device")
+
+
+class ReeffactoryPhOptionsFlow(config_entries.OptionsFlow):
+    """Handle options flow for Reef Factory pH Meter."""
+
+    async def async_step_init(
+        self, user_input: dict | None = None
+    ) -> config_entries.ConfigFlowResult:
+        """Manage pH filter options."""
+        if user_input is not None:
+            return self.async_create_entry(title="", data=user_input)
+
+        opts = self.config_entry.options
+        schema = vol.Schema(
+            {
+                vol.Required(
+                    CONF_PH_UPDATE_INTERVAL,
+                    default=opts.get(
+                        CONF_PH_UPDATE_INTERVAL, DEFAULT_PH_UPDATE_INTERVAL
+                    ),
+                ): vol.All(vol.Coerce(int), vol.Range(min=0, max=600)),
+                vol.Required(
+                    CONF_PH_FILTER_MODE,
+                    default=opts.get(CONF_PH_FILTER_MODE, DEFAULT_PH_FILTER_MODE),
+                ): vol.In(PH_FILTER_MODES),
+                vol.Required(
+                    CONF_PH_LIVE_DURING_CALIBRATION,
+                    default=opts.get(
+                        CONF_PH_LIVE_DURING_CALIBRATION,
+                        DEFAULT_PH_LIVE_DURING_CALIBRATION,
+                    ),
+                ): bool,
+            }
+        )
+        return self.async_show_form(step_id="init", data_schema=schema)
