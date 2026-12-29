@@ -16,6 +16,9 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .const import (
     CALIBRATION_UNLOCK_TIMEOUT,
+    DEFAULT_PH_FILTER_MODE,
+    DEFAULT_PH_LIVE_DURING_CALIBRATION,
+    DEFAULT_PH_UPDATE_INTERVAL,
     DOMAIN,
     PH_SCALE_FACTOR,
     PING_INTERVAL,
@@ -49,6 +52,9 @@ class ReeffactoryCoordinator:
         serial_number: str | None = None,
         firmware_version: str = "0.0.0",
         entry: ConfigEntry | None = None,
+        ph_update_interval: int = DEFAULT_PH_UPDATE_INTERVAL,
+        ph_filter_mode: str = DEFAULT_PH_FILTER_MODE,
+        ph_live_during_calibration: bool = DEFAULT_PH_LIVE_DURING_CALIBRATION,
     ) -> None:
         self.hass = hass
         self.host = host
@@ -58,6 +64,9 @@ class ReeffactoryCoordinator:
         self.data: PhSettings | None = None
         self.available: bool = False
         self.calibration_unlocked: bool = False
+        self.ph_update_interval: int = ph_update_interval
+        self.ph_filter_mode: str = ph_filter_mode
+        self.ph_live_during_calibration: bool = ph_live_during_calibration
         self._entry = entry
 
         signal_id = entry.entry_id if entry is not None else (serial_number or host)
@@ -95,6 +104,35 @@ class ReeffactoryCoordinator:
         if self.serial_number:
             info["serial_number"] = self.serial_number
         return info
+
+    @callback
+    def update_options(
+        self,
+        ph_update_interval: int,
+        ph_filter_mode: str,
+        ph_live_during_calibration: bool,
+    ) -> None:
+        """Update pH filter options live without reconnecting."""
+        new_opts = (ph_update_interval, ph_filter_mode, ph_live_during_calibration)
+        old_opts = (
+            self.ph_update_interval,
+            self.ph_filter_mode,
+            self.ph_live_during_calibration,
+        )
+        if new_opts == old_opts:
+            return
+        self.ph_update_interval = ph_update_interval
+        self.ph_filter_mode = ph_filter_mode
+        self.ph_live_during_calibration = ph_live_during_calibration
+        _LOGGER.info(
+            "Updated pH filter options on %s: interval=%ss, mode=%s, live_during_cal=%s",
+            self.host,
+            ph_update_interval,
+            ph_filter_mode,
+            ph_live_during_calibration,
+        )
+        if self.data is not None:
+            async_dispatcher_send(self.hass, self.signal_data_updated)
 
     # ------------------------------------------------------------------
     # Lifecycle
