@@ -10,14 +10,17 @@ import aiohttp
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .const import (
+    CALIBRATION_UNLOCK_TIMEOUT,
     DOMAIN,
     PH_SCALE_FACTOR,
     PING_INTERVAL,
     PONG_TIMEOUT,
+    SIGNAL_CALIBRATION_LOCK,
     SIGNAL_CONNECTION_STATE,
     SIGNAL_DATA_UPDATED,
     WS_PATH,
@@ -54,17 +57,20 @@ class ReeffactoryCoordinator:
         self.firmware_version: str = firmware_version or "0.0.0"
         self.data: PhSettings | None = None
         self.available: bool = False
+        self.calibration_unlocked: bool = False
         self._entry = entry
 
         signal_id = entry.entry_id if entry is not None else (serial_number or host)
         self.signal_data_updated = f"{SIGNAL_DATA_UPDATED}_{signal_id}"
         self.signal_connection_state = f"{SIGNAL_CONNECTION_STATE}_{signal_id}"
+        self.signal_calibration_lock = f"{SIGNAL_CALIBRATION_LOCK}_{signal_id}"
 
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._session: aiohttp.ClientSession | None = None
         self._listen_task: asyncio.Task | None = None
         self._ping_task: asyncio.Task | None = None
         self._reconnect_task: asyncio.Task | None = None
+        self._cal_lock_task: asyncio.Task | None = None
         self._stop_event = asyncio.Event()
         self._pong_received = asyncio.Event()
         self._retry_count = 0
@@ -101,6 +107,8 @@ class ReeffactoryCoordinator:
     async def async_stop(self) -> None:
         """Disconnect and clean up all resources."""
         self._stop_event.set()
+        self._cancel_cal_lock_timer()
+        self.calibration_unlocked = False
         for task_attr in ("_ping_task", "_reconnect_task"):
             task = getattr(self, task_attr)
             if task and not task.done():
@@ -198,7 +206,12 @@ class ReeffactoryCoordinator:
                 await self._cleanup_and_reconnect()
 
     def _set_unavailable(self) -> None:
-        """Mark the device as unavailable and notify entities."""
+        """Mark the device as unavailable, relock calibration, and notify entities."""
+        self._cancel_cal_lock_timer()
+        cal_changed = self.calibration_unlocked
+        self.calibration_unlocked = False
+        if cal_changed:
+            async_dispatcher_send(self.hass, self.signal_calibration_lock, False)
         if self.available:
             self.available = False
             async_dispatcher_send(self.hass, self.signal_connection_state, False)
@@ -362,6 +375,53 @@ class ReeffactoryCoordinator:
             return
 
     # ------------------------------------------------------------------
+    # Calibration safety lock
+    # ------------------------------------------------------------------
+
+    def _cancel_cal_lock_timer(self) -> None:
+        """Cancel any running calibration auto-relock timer."""
+        if self._cal_lock_task and not self._cal_lock_task.done():
+            self._cal_lock_task.cancel()
+        self._cal_lock_task = None
+
+    @callback
+    def set_calibration_unlocked(self, unlocked: bool) -> None:
+        """Lock or unlock calibration buttons with automatic relock."""
+        if unlocked and not self.available:
+            raise HomeAssistantError(
+                "Device is offline; calibration cannot be unlocked."
+            )
+        self._cancel_cal_lock_timer()
+        changed = self.calibration_unlocked != unlocked
+        self.calibration_unlocked = unlocked
+        if unlocked:
+            self._cal_lock_task = self.hass.async_create_task(
+                self._auto_relock_calibration()
+            )
+        if changed:
+            async_dispatcher_send(self.hass, self.signal_calibration_lock, unlocked)
+
+    async def _auto_relock_calibration(self) -> None:
+        """Automatically relock calibration after the timeout."""
+        try:
+            await asyncio.sleep(CALIBRATION_UNLOCK_TIMEOUT)
+        except asyncio.CancelledError:
+            return
+        self._cal_lock_task = None
+        if self.calibration_unlocked:
+            self.calibration_unlocked = False
+            _LOGGER.debug("Calibration auto-relocked for %s", self.host)
+            async_dispatcher_send(self.hass, self.signal_calibration_lock, False)
+
+    def _ensure_calibration_unlocked(self) -> None:
+        """Guard against calibration calls while locked and extend the timer."""
+        if not self.calibration_unlocked:
+            raise HomeAssistantError(
+                "Calibration is locked. Turn on 'Calibration Unlock' first."
+            )
+        self.set_calibration_unlocked(True)
+
+    # ------------------------------------------------------------------
     # Device commands
     # ------------------------------------------------------------------
 
@@ -379,18 +439,21 @@ class ReeffactoryCoordinator:
 
     async def async_calibration_start(self) -> None:
         """Begin a calibration cycle."""
+        self._ensure_calibration_unlocked()
         await self._send_command("pmSet", "calibrationStart")
 
     async def async_calibration_low(self) -> None:
         """Confirm pH 4 (low-point) calibration."""
+        self._ensure_calibration_unlocked()
         await self._send_command("pmSet", "calibrationLow")
 
     async def async_calibration_high(self) -> None:
         """Confirm pH 7 (high-point) calibration."""
+        self._ensure_calibration_unlocked()
         await self._send_command("pmSet", "calibrationHigh")
 
     async def async_calibration_stop(self) -> None:
-        """Cancel an in-progress calibration."""
+        """Cancel an in-progress calibration (always allowed while online)."""
         await self._send_command("pmSet", "calibrationStop")
 
     async def async_set_sound(self, enabled: bool) -> None:

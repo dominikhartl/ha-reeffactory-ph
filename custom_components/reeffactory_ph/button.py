@@ -55,6 +55,7 @@ async def async_setup_entry(
                 name="Cancel Calibration",
                 icon="mdi:close-circle-outline",
                 action=coordinator.async_calibration_stop,
+                requires_unlock=False,
             ),
         ]
     )
@@ -72,9 +73,11 @@ class ReeffactoryCalibrationButton(ButtonEntity):
         name: str,
         icon: str,
         action,
+        requires_unlock: bool = True,
     ) -> None:
         self._coordinator = coordinator
         self._action = action
+        self._requires_unlock = requires_unlock
         self._attr_unique_id = f"{coordinator.unique_id_prefix}_{key}"
         self._attr_name = name
         self._attr_icon = icon
@@ -82,7 +85,35 @@ class ReeffactoryCalibrationButton(ButtonEntity):
 
     @property
     def available(self) -> bool:
-        return self._coordinator.available
+        if not self._coordinator.available:
+            return False
+        return (
+            not self._requires_unlock
+            or self._coordinator.calibration_unlocked
+        )
+
+    async def async_added_to_hass(self) -> None:
+        """Subscribe to connection state and calibration lock updates."""
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                self._coordinator.signal_connection_state,
+                self._handle_state_change,
+            )
+        )
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                self._coordinator.signal_calibration_lock,
+                self._handle_state_change,
+            )
+        )
+        self.async_write_ha_state()
+
+    @callback
+    def _handle_state_change(self, _state: bool) -> None:
+        """Refresh availability when connection or lock state changes."""
+        self.async_write_ha_state()
 
     async def async_added_to_hass(self) -> None:
         """Subscribe to connection state updates."""
