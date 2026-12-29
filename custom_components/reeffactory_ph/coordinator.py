@@ -67,6 +67,7 @@ class ReeffactoryCoordinator:
 
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._session: aiohttp.ClientSession | None = None
+        self._connect_task: asyncio.Task | None = None
         self._listen_task: asyncio.Task | None = None
         self._ping_task: asyncio.Task | None = None
         self._reconnect_task: asyncio.Task | None = None
@@ -100,16 +101,21 @@ class ReeffactoryCoordinator:
     # ------------------------------------------------------------------
 
     async def async_start(self) -> None:
-        """Start the WebSocket connection."""
+        """Start the WebSocket connection without blocking HA startup."""
         self._stop_event.clear()
-        await self._connect()
+        if self._connect_task and not self._connect_task.done():
+            return
+        self._connect_task = self.hass.async_create_background_task(
+            self._connect(),
+            f"{DOMAIN}_{self.host}_connect",
+        )
 
     async def async_stop(self) -> None:
         """Disconnect and clean up all resources."""
         self._stop_event.set()
         self._cancel_cal_lock_timer()
         self.calibration_unlocked = False
-        for task_attr in ("_ping_task", "_reconnect_task"):
+        for task_attr in ("_connect_task", "_ping_task", "_reconnect_task"):
             task = getattr(self, task_attr)
             if task and not task.done():
                 task.cancel()
@@ -140,7 +146,12 @@ class ReeffactoryCoordinator:
     async def _close_connection(self) -> None:
         """Close existing WebSocket and session if open."""
         current = asyncio.current_task()
-        for task_attr in ("_ping_task", "_reconnect_task"):
+        for task_attr in (
+            "_connect_task",
+            "_listen_task",
+            "_ping_task",
+            "_reconnect_task",
+        ):
             task = getattr(self, task_attr)
             if task and task is not current and not task.done():
                 task.cancel()
@@ -157,9 +168,9 @@ class ReeffactoryCoordinator:
         """Establish a WebSocket connection to the device."""
         if self._stop_event.is_set():
             return
-        await self._close_connection()
         url = f"ws://{self.host}/{WS_PATH}"
         try:
+            await self._close_connection()
             self._session = aiohttp.ClientSession()
             self._ws = await self._session.ws_connect(
                 url, protocols=[WS_SUBPROTOCOL], timeout=10
@@ -171,8 +182,14 @@ class ReeffactoryCoordinator:
             msg = build_message("0000000000000000", "get", "config")
             await self._ws.send_bytes(msg)
 
-            self._listen_task = self.hass.async_create_task(self._listen())
-            self._ping_task = self.hass.async_create_task(self._ping_loop())
+            self._listen_task = self.hass.async_create_background_task(
+                self._listen(),
+                f"{DOMAIN}_{self.host}_listen",
+            )
+            self._ping_task = self.hass.async_create_background_task(
+                self._ping_loop(),
+                f"{DOMAIN}_{self.host}_ping",
+            )
 
         except (aiohttp.ClientError, OSError, asyncio.TimeoutError) as err:
             _LOGGER.warning("Connection to %s failed: %s", self.host, err)
@@ -180,8 +197,11 @@ class ReeffactoryCoordinator:
                 await self._session.close()
             self._ws = None
             self._session = None
-            self._set_unavailable()
+            self._set_unavailable("connection failed")
             self._schedule_reconnect_task()
+        finally:
+            if self._connect_task is asyncio.current_task():
+                self._connect_task = None
 
     async def _listen(self) -> None:
         """Read incoming WebSocket messages until disconnection."""
@@ -202,15 +222,16 @@ class ReeffactoryCoordinator:
             _LOGGER.exception("WebSocket listener error for %s", self.host)
         finally:
             if not self._stop_event.is_set():
-                self._set_unavailable()
+                self._set_unavailable("websocket disconnected")
                 await self._cleanup_and_reconnect()
 
-    def _set_unavailable(self) -> None:
+    def _set_unavailable(self, reason: str = "offline") -> None:
         """Mark the device as unavailable, relock calibration, and notify entities."""
         self._cancel_cal_lock_timer()
         cal_changed = self.calibration_unlocked
         self.calibration_unlocked = False
         if cal_changed:
+            _LOGGER.info("Calibration relocked (%s) for %s", reason, self.host)
             async_dispatcher_send(self.hass, self.signal_calibration_lock, False)
         if self.available:
             self.available = False
@@ -227,7 +248,10 @@ class ReeffactoryCoordinator:
             return
         if self._reconnect_task and not self._reconnect_task.done():
             return
-        self._reconnect_task = self.hass.async_create_task(self._schedule_reconnect())
+        self._reconnect_task = self.hass.async_create_background_task(
+            self._schedule_reconnect(),
+            f"{DOMAIN}_{self.host}_reconnect",
+        )
 
     async def _schedule_reconnect(self) -> None:
         """Reconnect with progressive back-off."""
@@ -252,7 +276,10 @@ class ReeffactoryCoordinator:
             return
         self._reconnect_task = None
         if not self._stop_event.is_set():
-            await self._connect()
+            self._connect_task = self.hass.async_create_background_task(
+                self._connect(),
+                f"{DOMAIN}_{self.host}_connect",
+            )
 
     # ------------------------------------------------------------------
     # Message handling
@@ -315,7 +342,10 @@ class ReeffactoryCoordinator:
             self.firmware_version,
         )
         async_dispatcher_send(self.hass, self.signal_connection_state, True)
-        self.hass.async_create_task(self._subscribe())
+        self.hass.async_create_background_task(
+            self._subscribe(),
+            f"{DOMAIN}_{self.host}_subscribe",
+        )
 
     async def _subscribe(self) -> None:
         """Send pmConnect/join to start receiving pH data."""
@@ -395,9 +425,18 @@ class ReeffactoryCoordinator:
         changed = self.calibration_unlocked != unlocked
         self.calibration_unlocked = unlocked
         if unlocked:
-            self._cal_lock_task = self.hass.async_create_task(
-                self._auto_relock_calibration()
+            self._cal_lock_task = self.hass.async_create_background_task(
+                self._auto_relock_calibration(),
+                f"{DOMAIN}_{self.host}_cal_lock",
             )
+            if changed:
+                _LOGGER.info(
+                    "Calibration unlocked for %ss on %s",
+                    CALIBRATION_UNLOCK_TIMEOUT,
+                    self.host,
+                )
+        elif changed:
+            _LOGGER.info("Calibration manually locked on %s", self.host)
         if changed:
             async_dispatcher_send(self.hass, self.signal_calibration_lock, unlocked)
 
@@ -410,7 +449,11 @@ class ReeffactoryCoordinator:
         self._cal_lock_task = None
         if self.calibration_unlocked:
             self.calibration_unlocked = False
-            _LOGGER.debug("Calibration auto-relocked for %s", self.host)
+            _LOGGER.info(
+                "Calibration auto-relocked after %ss on %s",
+                CALIBRATION_UNLOCK_TIMEOUT,
+                self.host,
+            )
             async_dispatcher_send(self.hass, self.signal_calibration_lock, False)
 
     def _ensure_calibration_unlocked(self) -> None:
