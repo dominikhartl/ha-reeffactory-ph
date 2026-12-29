@@ -1,0 +1,33 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Mit Reef Factory pH Meter verbinden",
+        "description": "Gib die IP-Adresse deines Reef Factory pH Meters ein.",
+        "data": {
+          "host": "Host (IP-Adresse)",
+          "name": "Name"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Verbindung fehlgeschlagen. Prüfe die IP-Adresse und ob das Gerät eingeschaltet ist."
+    },
+    "abort": {
+      "already_configured": "Dieses Gerät ist bereits eingerichtet."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "pH-Wert Filter",
+        "description": "Begrenzt die Aktualisierungen des pH-Sensors in Home Assistant (0 = live ohne Filter). Alarm-Sensoren und Steuerung bleiben sofort reaktiv.",
+        "data": {
+          "ph_update_interval": "Aktualisierungsintervall (Sekunden, 0 = live)",
+          "ph_filter_mode": "Filtermodus (average = Durchschnitt, latest = letzter Wert)",
+          "ph_live_during_calibration": "Live-Werte während der Kalibrierung (wenn entsperrt)"
+        }
+      }
+    }
+  }
+}

@@ -16,5 +16,18 @@
     "abort": {
       "already_configured": "This device is already configured."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "pH Value Filter",
+        "description": "Limits how often the pH sensor state updates in Home Assistant (0 = live unfiltered). Alarm sensors and controls remain real-time.",
+        "data": {
+          "ph_update_interval": "Update interval (seconds, 0 = live)",
+          "ph_filter_mode": "Filter mode (average = average of interval, latest = latest value)",
+          "ph_live_during_calibration": "Live values during calibration (when unlocked)"
+        }
+      }
+    }
   }
 }
