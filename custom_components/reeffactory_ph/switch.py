@@ -31,6 +31,7 @@ class ReeffactorySoundSwitch(SwitchEntity):
     """Switch to control the device alarm sound."""
 
     _attr_has_entity_name = True
+    _attr_should_poll = False
     _attr_name = "Alarm Sound"
     _attr_icon = "mdi:volume-high"
 
@@ -81,6 +82,7 @@ class ReeffactoryCalibrationUnlockSwitch(SwitchEntity):
     """Safety switch that arms the calibration buttons for a limited time."""
 
     _attr_has_entity_name = True
+    _attr_should_poll = False
     _attr_name = "Calibration Unlock"
 
     def __init__(self, coordinator: ReeffactoryCoordinator) -> None:
@@ -124,7 +126,9 @@ class ReeffactoryCalibrationUnlockSwitch(SwitchEntity):
     async def async_turn_on(self, **kwargs) -> None:
         """Unlock calibration buttons."""
         self._coordinator.set_calibration_unlocked(True)
+        self.async_write_ha_state()
 
     async def async_turn_off(self, **kwargs) -> None:
         """Lock calibration buttons."""
         self._coordinator.set_calibration_unlocked(False)
+        self.async_write_ha_state()
